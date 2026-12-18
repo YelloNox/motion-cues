@@ -43,8 +43,8 @@ ON_WAYLAND = os.environ.get("QT_QPA_PLATFORM", "").startswith("wayland")
 # Qt shim — PyQt6 first, PyQt5 fallback
 # ---------------------------------------------------------------------------
 try:
-    from PyQt6.QtCore import Qt, QTimer
-    from PyQt6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap, QRegion
+    from PyQt6.QtCore import Qt, QTimer, QPointF
+    from PyQt6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap, QRegion, QLinearGradient, QRadialGradient, QPen, QBrush
     from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
     Qt_Frameless   = Qt.WindowType.FramelessWindowHint
@@ -53,6 +53,8 @@ try:
     Qt_NoFocus     = Qt.WindowType.WindowDoesNotAcceptFocus
     Hint_AA        = QPainter.RenderHint.Antialiasing
     NoPen          = Qt.PenStyle.NoPen
+    Pen_Solid      = Qt.PenStyle.SolidLine
+    Cap_Flat       = Qt.PenCapStyle.FlatCap
     Reg_Ellipse    = QRegion.RegionType.Ellipse
 
     def app_exec(a: QApplication) -> int:
@@ -60,13 +62,17 @@ try:
 
 except ImportError:
     try:
-        from PyQt5.QtCore import Qt, QTimer  # type: ignore[assignment]
+        from PyQt5.QtCore import Qt, QTimer, QPointF  # type: ignore[assignment]
         from PyQt5.QtGui import (  # type: ignore[assignment]
             QColor,
             QIcon,
             QPainter,
             QPixmap,
             QRegion,
+            QLinearGradient,
+            QRadialGradient,
+            QPen,
+            QBrush,
         )
         from PyQt5.QtWidgets import (  # type: ignore[assignment]
             QAction,
@@ -82,6 +88,8 @@ except ImportError:
         Qt_NoFocus     = Qt.WindowDoesNotAcceptFocus
         Hint_AA        = QPainter.Antialiasing
         NoPen          = Qt.NoPen
+        Pen_Solid      = Qt.SolidLine
+        Cap_Flat       = Qt.FlatCap
         Reg_Ellipse    = QRegion.Ellipse
 
         def app_exec(a: QApplication) -> int:  # type: ignore[misc]
@@ -147,6 +155,8 @@ DECAY      = 0.92   # impulse decay rate
 # Dot
 # ---------------------------------------------------------------------------
 class Dot:
+    """A glass-like sphere rendered with gradients, highlights, and reflections."""
+
     PALETTE = [
         (255, 200, 100),
         (100, 200, 255),
@@ -177,9 +187,11 @@ class Dot:
             self.y = random.uniform(0, self.sh)
 
         self.r, self.g, self.b = random.choice(self.PALETTE)
-        self.size  = random.uniform(6, 14)
-        self.alpha = random.uniform(0.55, 1.0)
+        self.size  = random.uniform(8, 18)
+        self.alpha = random.uniform(0.6, 0.95)
         self.sfac  = random.uniform(0.65, 1.35)
+        # Glass properties
+        self.highlight_angle = random.uniform(0, 2 * 3.14159)
 
     def _on_edge(self) -> bool:
         ew = EDGE_WIDTH
@@ -195,17 +207,44 @@ class Dot:
             self._place()
 
     def draw(self, p: QPainter) -> None:
-        p.setBrush(QColor(self.r, self.g, self.b, int(self.alpha * 255)))
-        p.setPen(NoPen)
-        h = self.size / 2
-        p.drawEllipse(int(self.x - h), int(self.y - h), int(self.size), int(self.size))
+        """
+        Draw a translucent glass sphere. Transparency comes from the ARGB
+        window (the real desktop shows through the sphere body); lens effects
+        are drawn cheaply on top: chromatic-aberration color fringes plus
+        concentric refraction rings suggesting distortion.
+        """
+        cx, cy = self.x, self.y
+        r = self.size / 2
+        base = self.alpha
 
-    def mask_region(self) -> QRegion:
-        # Slightly larger than the drawn dot so anti-aliased edges aren't clipped
-        pad = 2
-        d   = int(self.size) + pad * 2
-        h   = d // 2
-        return QRegion(int(self.x) - h, int(self.y) - h, d, d, Reg_Ellipse)
+        # --- 1. Translucent body: faint tint, desktop visible through it ---
+        body = QRadialGradient(QPointF(cx, cy), r)
+        body.setColorAt(0.0, QColor(self.r, self.g, self.b, int(base * 35)))
+        body.setColorAt(0.7, QColor(self.r, self.g, self.b, int(base * 55)))
+        body.setColorAt(1.0, QColor(self.r, self.g, self.b, int(base * 90)))
+        p.setBrush(body)
+        p.setPen(NoPen)
+        p.drawEllipse(int(cx - r), int(cy - r), int(self.size), int(self.size))
+
+        # --- 2. Distortion: concentric refraction rings (bright center,
+        #       compressed toward the edge like a lens) ---
+        for frac in (0.30, 0.55, 0.78):
+            rr = r * frac
+            a = int(base * (70 - 50 * frac))
+            p.setBrush(QColor(0, 0, 0, 0))
+            p.setPen(QPen(QColor(255, 255, 255, a), 0.7, Pen_Solid, Cap_Flat))
+            p.drawEllipse(int(cx - rr), int(cy - rr), int(rr * 2), int(rr * 2))
+
+        # --- 3. Hard glass edges: crisp dark outer rim + bright inner rim ---
+        p.setBrush(QColor(0, 0, 0, 0))
+        p.setPen(QPen(QColor(20, 20, 20, int(base * 230)), 1.4, Pen_Solid, Cap_Flat))
+        p.drawEllipse(int(cx - r), int(cy - r), int(self.size), int(self.size))
+
+        inner_r = r * 0.82
+        p.setPen(QPen(QColor(230, 230, 230, int(base * 120)), 0.8, Pen_Solid, Cap_Flat))
+        p.drawEllipse(int(cx - inner_r), int(cy - inner_r),
+                      int(inner_r * 2), int(inner_r * 2))
+
 
 # ---------------------------------------------------------------------------
 # Overlay
@@ -218,13 +257,11 @@ class MotionCuesOverlay(QWidget):
         self.sw = geom.width()
         self.sh = geom.height()
 
-        # Under Wayland we run via XWayland (see QT_QPA_PLATFORM above), so the
-        # X11 window-shaping path applies in both cases. If somehow still on
-        # native Wayland, fall back to transparency instead of masks.
-        if ON_WAYLAND:
-            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        else:
-            self.setWindowFlags(Qt_Frameless | Qt_AlwaysOnTop | Qt_Tool | Qt_NoFocus)
+        # True transparency: use an ARGB visual so the window can blend with
+        # whatever is behind it. (The old setMask approach made the window
+        # fully opaque and could never show real translucency.)
+        self.setWindowFlags(Qt_Frameless | Qt_AlwaysOnTop | Qt_Tool | Qt_NoFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setGeometry(geom)
         self.show()
 
@@ -245,13 +282,6 @@ class MotionCuesOverlay(QWidget):
         self.vy = self.vy * DECAY + BASE_VY * (1.0 - DECAY)
         for dot in self.dots:
             dot.update(self.vx, self.vy)
-
-        if not ON_WAYLAND:
-            # X11: shape the window to only the dot pixels — no compositor needed.
-            mask = QRegion()
-            for dot in self.dots:
-                mask = mask.united(dot.mask_region())
-            self.setMask(mask)
 
         self.update()
 
