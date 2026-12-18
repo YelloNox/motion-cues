@@ -13,9 +13,31 @@ Requirements: pip install PyQt6   (or PyQt5)
 """
 
 import ctypes
+import os
 import random
 import signal
 import sys
+
+# The X11 tricks below (always-on-top, window masks, click-through) don't work
+# on native Wayland windows, so under a Wayland session we run through XWayland
+# instead, which restores all of them.
+#
+# Force the X11 platform under Wayland. Hiding WAYLAND_DISPLAY too: if Qt still
+# sees the Wayland socket it treats the session as Wayland and skips the X11
+# window properties (always-on-top, tool-window type) that KWin needs to keep
+# the overlay above other windows.
+WAYLAND_SESSION = os.environ.get("XDG_SESSION_TYPE") == "wayland"
+if WAYLAND_SESSION and os.environ.get("QT_QPA_PLATFORM") is None:
+    if os.environ.get("DISPLAY"):
+        os.environ["QT_QPA_PLATFORM"] = "xcb"
+        os.environ.pop("WAYLAND_DISPLAY", None)
+    elif os.path.exists("/usr/bin/Xwayland"):
+        os.environ["QT_QPA_PLATFORM"] = "xcb:x11fallback"
+
+# ON_WAYLAND reflects the platform Qt will actually use (after the override
+# above), not the session type — otherwise we'd wrongly take the Wayland
+# branch and skip the X11 window flags and click-through.
+ON_WAYLAND = os.environ.get("QT_QPA_PLATFORM", "").startswith("wayland")
 
 # ---------------------------------------------------------------------------
 # Qt shim — PyQt6 first, PyQt5 fallback
@@ -73,9 +95,29 @@ except ImportError:
 # Uses ShapeInput extension — independent from ShapeBounding / setMask.
 # ---------------------------------------------------------------------------
 def _apply_click_through(win_id: int) -> None:
+    if ON_WAYLAND:
+        return
     try:
         xlib = ctypes.cdll.LoadLibrary("libX11.so.6")
         xext = ctypes.cdll.LoadLibrary("libXext.so.6")
+        # Declare types so ctypes passes a real Display* pointer. Without
+        # restype, XOpenDisplay returns a plain int and the pointer gets
+        # mangled -> libXext segfaults.
+        xlib.XOpenDisplay.restype = ctypes.c_void_p
+        xlib.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        xext.XShapeCombineRectangles.restype = None
+        xext.XShapeCombineRectangles.argtypes = [
+            ctypes.c_void_p,      # Display*
+            ctypes.c_ulong,       # Window
+            ctypes.c_int,         # shape_kind (ShapeInput = 2)
+            ctypes.c_int, ctypes.c_int,  # x, y
+            ctypes.c_void_p,      # const XRectangle *rectangles (NULL)
+            ctypes.c_int,         # nrect
+            ctypes.c_int,         # op (ShapeSet = 0)
+            ctypes.c_int,         # ordering (Unsorted = 0)
+        ]
+        xlib.XFlush.argtypes = [ctypes.c_void_p]
+        xlib.XCloseDisplay.argtypes = [ctypes.c_void_p]
         dpy = xlib.XOpenDisplay(None)
         if not dpy:
             return
@@ -176,14 +218,19 @@ class MotionCuesOverlay(QWidget):
         self.sw = geom.width()
         self.sh = geom.height()
 
-        # No WA_TranslucentBackground — we shape the window instead,
-        # which works with or without a compositor.
-        self.setWindowFlags(Qt_Frameless | Qt_AlwaysOnTop | Qt_Tool | Qt_NoFocus)
+        # Under Wayland we run via XWayland (see QT_QPA_PLATFORM above), so the
+        # X11 window-shaping path applies in both cases. If somehow still on
+        # native Wayland, fall back to transparency instead of masks.
+        if ON_WAYLAND:
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        else:
+            self.setWindowFlags(Qt_Frameless | Qt_AlwaysOnTop | Qt_Tool | Qt_NoFocus)
         self.setGeometry(geom)
         self.show()
 
         # Click-through: set ShapeInput to empty after native handle exists
-        QTimer.singleShot(150, lambda: _apply_click_through(int(self.winId())))
+        if not ON_WAYLAND:
+            QTimer.singleShot(150, lambda: _apply_click_through(int(self.winId())))
 
         self.vx   = 0.0
         self.vy   = BASE_VY
@@ -199,11 +246,12 @@ class MotionCuesOverlay(QWidget):
         for dot in self.dots:
             dot.update(self.vx, self.vy)
 
-        # Shape the window to only the dot pixels — compositor not required.
-        mask = QRegion()
-        for dot in self.dots:
-            mask = mask.united(dot.mask_region())
-        self.setMask(mask)
+        if not ON_WAYLAND:
+            # X11: shape the window to only the dot pixels — no compositor needed.
+            mask = QRegion()
+            for dot in self.dots:
+                mask = mask.united(dot.mask_region())
+            self.setMask(mask)
 
         self.update()
 
