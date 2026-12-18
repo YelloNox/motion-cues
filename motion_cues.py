@@ -158,12 +158,14 @@ class Dot:
     """A glass-like sphere rendered with gradients, highlights, and reflections."""
 
     PALETTE = [
-        (255, 200, 100),
-        (100, 200, 255),
-        (180, 255, 160),
-        (255, 150, 180),
-        (200, 170, 255),
-        (255, 220, 160),
+        (255, 210, 120),   # warm amber
+        (140, 220, 255),   # sky blue
+        (190, 255, 175),   # mint green
+        (255, 170, 200),   # rose pink
+        (210, 180, 255),   # lavender
+        (255, 230, 180),   # soft peach
+        (170, 255, 240),   # aqua
+        (255, 190, 140),   # apricot
     ]
 
     def __init__(self, sw: int, sh: int):
@@ -187,8 +189,8 @@ class Dot:
             self.y = random.uniform(0, self.sh)
 
         self.r, self.g, self.b = random.choice(self.PALETTE)
-        self.size  = random.uniform(8, 18)
-        self.alpha = random.uniform(0.6, 0.95)
+        self.size  = random.uniform(10, 20)
+        self.alpha = random.uniform(0.75, 1.0)
         self.sfac  = random.uniform(0.65, 1.35)
         # Glass properties
         self.highlight_angle = random.uniform(0, 2 * 3.14159)
@@ -217,11 +219,12 @@ class Dot:
         r = self.size / 2
         base = self.alpha
 
-        # --- 1. Translucent body: faint tint, desktop visible through it ---
+        # --- 1. Translucent pastel body: clear center, denser toward the rim ---
         body = QRadialGradient(QPointF(cx, cy), r)
-        body.setColorAt(0.0, QColor(self.r, self.g, self.b, int(base * 35)))
-        body.setColorAt(0.7, QColor(self.r, self.g, self.b, int(base * 55)))
-        body.setColorAt(1.0, QColor(self.r, self.g, self.b, int(base * 90)))
+        body.setColorAt(0.0, QColor(self.r, self.g, self.b, int(base * 25)))
+        body.setColorAt(0.5, QColor(self.r, self.g, self.b, int(base * 60)))
+        body.setColorAt(0.8, QColor(self.r, self.g, self.b, int(base * 110)))
+        body.setColorAt(1.0, QColor(self.r, self.g, self.b, int(base * 150)))
         p.setBrush(body)
         p.setPen(NoPen)
         p.drawEllipse(int(cx - r), int(cy - r), int(self.size), int(self.size))
@@ -230,18 +233,24 @@ class Dot:
         #       compressed toward the edge like a lens) ---
         for frac in (0.30, 0.55, 0.78):
             rr = r * frac
-            a = int(base * (70 - 50 * frac))
+            a = int(base * (95 - 55 * frac))
             p.setBrush(QColor(0, 0, 0, 0))
             p.setPen(QPen(QColor(255, 255, 255, a), 0.7, Pen_Solid, Cap_Flat))
             p.drawEllipse(int(cx - rr), int(cy - rr), int(rr * 2), int(rr * 2))
 
-        # --- 3. Hard glass edges: crisp dark outer rim + bright inner rim ---
+        # --- 3. Hard glass edges: thin pastel rim + bright inner rim ---
         p.setBrush(QColor(0, 0, 0, 0))
-        p.setPen(QPen(QColor(20, 20, 20, int(base * 230)), 1.4, Pen_Solid, Cap_Flat))
+        rim = QColor(
+            int(self.r * 0.45),
+            int(self.g * 0.45),
+            int(self.b * 0.45),
+            int(base * 190),
+        )
+        p.setPen(QPen(rim, 0.6, Pen_Solid, Cap_Flat))
         p.drawEllipse(int(cx - r), int(cy - r), int(self.size), int(self.size))
 
         inner_r = r * 0.82
-        p.setPen(QPen(QColor(230, 230, 230, int(base * 120)), 0.8, Pen_Solid, Cap_Flat))
+        p.setPen(QPen(QColor(250, 250, 250, int(base * 120)), 0.7, Pen_Solid, Cap_Flat))
         p.drawEllipse(int(cx - inner_r), int(cy - inner_r),
                       int(inner_r * 2), int(inner_r * 2))
 
