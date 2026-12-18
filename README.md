@@ -19,8 +19,10 @@ Dot direction mirrors Apple's convention:
 
 ## Installation
 
+Install directly from the git repository:
+
 ```bash
-pip install motion-cues
+pip install git+https://github.com/YelloNox/motion-cues.git
 ```
 
 Requires Python ≥ 3.9, Linux + X11, and PyQt6 (pulled in automatically). Does **not** require a compositor.
